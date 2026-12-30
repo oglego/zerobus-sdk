@@ -11,18 +11,27 @@ use std::time::Duration;
 
 use rand::Rng;
 
-/// Returns how long to wait before the next attempt.
+/// Largest exponential step. Jitter at most doubles it, so without a server hint
+/// a wait stays below 30 s unless `base_ms` itself is above this.
+const MAX_BACKOFF_STEP_MS: u64 = 15_000;
+
+/// Returns how long to wait before the next attempt. `retry` counts from 0.
 ///
-/// Without a server hint the wait is `base_ms` plus a uniformly random jitter of up
-/// to `base_ms`, so it lies in `[base_ms, 2 * base_ms)`. With a server hint it is
-/// the larger of the hint and `base_ms`, plus jitter of up to that floor, so it is
-/// at least the server's delay. A `base_ms` of 0 with no hint gives zero.
-pub(crate) fn retry_delay(base_ms: u64, server_delay: Option<Duration>) -> Duration {
+/// The step is `base_ms * 2^retry`, capped at [`MAX_BACKOFF_STEP_MS`] (or at
+/// `base_ms`, if that is larger). Without a server hint the wait is the step plus
+/// a uniformly random jitter of up to the step, so it lies in `[step, 2 * step)`.
+/// With a server hint the floor is the larger of the hint and the step, so the
+/// wait is at least the server's delay. A `base_ms` of 0 with no hint gives zero.
+pub(crate) fn retry_delay(base_ms: u64, retry: u32, server_delay: Option<Duration>) -> Duration {
+    let factor = 1u64.checked_shl(retry).unwrap_or(u64::MAX);
+    let step_ms = base_ms
+        .saturating_mul(factor)
+        .min(MAX_BACKOFF_STEP_MS.max(base_ms));
     let floor_ms = match server_delay {
         Some(delay) => u64::try_from(delay.as_millis())
             .unwrap_or(u64::MAX)
-            .max(base_ms),
-        None => base_ms,
+            .max(step_ms),
+        None => step_ms,
     };
     let jitter_ms = if floor_ms == 0 {
         0
@@ -56,7 +65,7 @@ where
                 if retries_used >= retries || !should_retry(&error) {
                     return Err(error);
                 }
-                let delay = retry_delay(base_ms, error.server_retry_delay());
+                let delay = retry_delay(base_ms, retries_used, error.server_retry_delay());
                 tracing::debug!(
                     backoff_ms = delay.as_millis() as u64,
                     "Retrying after a failed attempt"
@@ -99,7 +108,7 @@ mod tests {
         ceiling: Duration,
     ) -> bool {
         (0..SAMPLES).all(|_| {
-            let delay = retry_delay(base_ms, server);
+            let delay = retry_delay(base_ms, 0, server);
             delay >= floor && delay < ceiling
         })
     }
@@ -113,8 +122,34 @@ mod tests {
             Duration::from_millis(2_000)
         ));
         let distinct: std::collections::HashSet<_> =
-            (0..SAMPLES).map(|_| retry_delay(1_000, None)).collect();
+            (0..SAMPLES).map(|_| retry_delay(1_000, 0, None)).collect();
         assert!(distinct.len() > 1, "{SAMPLES} waits were all equal");
+    }
+
+    #[test]
+    fn step_doubles_then_stops_at_the_cap() {
+        for (retry, step_ms) in [
+            (0, 2_000),
+            (1, 4_000),
+            (2, 8_000),
+            (3, 15_000),
+            (64, 15_000),
+            (u32::MAX, 15_000),
+        ] {
+            for _ in 0..SAMPLES {
+                let delay = retry_delay(2_000, retry, None).as_millis();
+                assert!(
+                    (step_ms..2 * step_ms).contains(&delay),
+                    "retry {retry} waited {delay}ms"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn base_above_the_cap_is_not_shortened() {
+        let delay = retry_delay(40_000, 3, None);
+        assert!(delay >= Duration::from_secs(40) && delay < Duration::from_secs(80));
     }
 
     #[test]
@@ -139,7 +174,7 @@ mod tests {
 
     #[test]
     fn zero_base_without_hint_never_waits() {
-        assert_eq!(retry_delay(0, None), Duration::ZERO);
+        assert_eq!(retry_delay(0, 0, None), Duration::ZERO);
     }
 
     #[test]
@@ -154,8 +189,8 @@ mod tests {
 
     #[test]
     fn extreme_inputs_saturate_without_panicking() {
-        let _ = retry_delay(u64::MAX, None);
-        let _ = retry_delay(u64::MAX, Some(Duration::MAX));
+        let _ = retry_delay(u64::MAX, u32::MAX, None);
+        let _ = retry_delay(u64::MAX, u32::MAX, Some(Duration::MAX));
     }
 
     /// A `ResourceExhausted` status that carries a `RetryInfo` delay.
@@ -203,8 +238,8 @@ mod tests {
             run_loop(100, 2, vec![failure(), failure(), failure()]).await;
         assert!(result.is_err());
         assert_eq!(attempts, 3);
-        // Two waits, each in [100ms, 200ms).
-        assert!(waited >= Duration::from_millis(200) && waited < Duration::from_millis(400));
+        // Waits in [100ms, 200ms) and then [200ms, 400ms).
+        assert!(waited >= Duration::from_millis(300) && waited < Duration::from_millis(600));
     }
 
     #[tokio::test(start_paused = true)]

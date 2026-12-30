@@ -330,7 +330,11 @@ impl Supervisor {
                     let backoff = if matches!(reconnect_reason, ReconnectReason::ServerRotation) {
                         rotation_backoff_delay(self.options.recovery_backoff_ms)
                     } else {
-                        retry_delay(self.options.recovery_backoff_ms, error.server_retry_delay())
+                        retry_delay(
+                            self.options.recovery_backoff_ms,
+                            attempts,
+                            error.server_retry_delay(),
+                        )
                     };
                     info!(target: super::LOG_TARGET,
                         attempt = attempts + 1,

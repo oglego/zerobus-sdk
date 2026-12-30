@@ -248,7 +248,7 @@ impl UnaryClient {
     }
 
     /// Sends the request, retrying retryable errors up to `recovery_retries` times.
-    /// Each retry waits `recovery_backoff_ms` plus jitter, or at least the server's
+    /// Each retry backs off exponentially from `recovery_backoff_ms` with jitter, and waits at least the server's
     /// `RetryInfo` delay after a `ResourceExhausted` rejection (or the token
     /// endpoint's `Retry-After` after a 408 or 429), as stream retries do
     /// (see `crate::backoff`). One auth rejection may spend a retry so the

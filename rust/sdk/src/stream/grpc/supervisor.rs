@@ -131,7 +131,7 @@ impl ZerobusStream {
             // The wait honors the server's RetryInfo delay (or token endpoint
             // Retry-After) when it sent one.
             if reconnect_after_failure {
-                let delay = retry_delay(options.recovery_backoff_ms, reconnect_server_delay);
+                let delay = retry_delay(options.recovery_backoff_ms, 0, reconnect_server_delay);
                 info!(
                     backoff_ms = delay.as_millis() as u64,
                     "Waiting before reconnecting after stream failure"

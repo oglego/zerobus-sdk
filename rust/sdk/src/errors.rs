@@ -144,7 +144,7 @@ pub enum ZerobusError {
     /// `retry_after` is the wait requested by the `Retry-After` header, capped
     /// at 60 s. If the header is missing or unusable, it is `None` and the
     /// normal backoff applies. A retry waits between the larger of the hint and
-    /// `recovery_backoff_ms` and twice that value. At the cap, the default
+    /// current backoff step and twice that value. At the cap, the default
     /// 2 s backoff gives a wait of 60 to 120 s per retry.
     ///
     /// The default four retries of a first stream open or unary call can add up

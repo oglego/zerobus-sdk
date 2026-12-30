@@ -156,9 +156,11 @@ impl<'a> UnaryClientBuilder<'a> {
     }
 
     /// Set the base backoff time in milliseconds between retries of a failed call.
-    /// Each wait is this value plus random jitter of up to the same amount. A longer
-    /// server RetryInfo delay, or a token endpoint's `Retry-After` after a 408 or 429
-    /// (honored up to 60 s), takes the place of this value in both.
+    ///
+    /// This is the first step. It doubles on each consecutive retry, up to 15 s (or this value,
+    /// if larger), and random jitter of up to the step is added. A longer server RetryInfo delay,
+    /// or a token endpoint's `Retry-After` after a 408 or 429 (honored up to 60 s), takes the
+    /// place of the step.
     pub fn recovery_backoff_ms(mut self, ms: u64) -> Self {
         self.core.recovery_backoff_ms = ms;
         self
